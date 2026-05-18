@@ -4,11 +4,26 @@ from django.views import View
 
 # Create your views here.
 
-from .models import Cake
+from .models import Cake,WishList,Cart,Order,DeliveryAddress
 
 from .forms import CakeForm
 
 from django.db.models import Q
+
+from django.contrib.auth.decorators import login_required
+
+from django.utils.decorators import method_decorator
+
+from authentication.custom_permissions import allowed_roles
+
+from cake_tales.utility import generate_order_id
+
+from payment.models import Payment
+
+from django.contrib import messages
+
+# @method_decorator(login_required(login_url='login'),name='dispatch')
+
 
 class HomeView(View):
 
@@ -89,6 +104,8 @@ class HomeView(View):
 #                             weight=weight,egg_added=egg_added,is_available=is_available,price=price)
 
 #         return redirect('home')
+
+@method_decorator(allowed_roles(['Admin']),name='dispatch')
 class AddCakeView(View):
 
     template = 'cake/add-cake.html'
@@ -113,6 +130,8 @@ class AddCakeView(View):
 
             form.save()
 
+            messages.success(request,'Cake Created Successfully')
+
             return redirect('home')
         
         data = {'form':form,'page':self.page}
@@ -124,6 +143,8 @@ class CakeDetailsView(View):
 
     template = 'cake/cake-details.html'
 
+    page = 'Cake Details'
+
     def get(self,request,*args,**kwargs):
 
 
@@ -131,13 +152,13 @@ class CakeDetailsView(View):
 
         cake = Cake.objects.get(uuid=uuid)
 
-        data = {'cake':cake}
+        data = {'page':self.page,'cake':cake}
 
         return render(request,self.template,context=data)
 
 
 
-
+@method_decorator(allowed_roles(['Admin']),name='dispatch')
 class CakeEditView(View):
 
     template = 'cake/edit-cake.html'
@@ -170,12 +191,14 @@ class CakeEditView(View):
 
             form.save()
 
+            messages.success(request,'Cake Updated Successfully')
+
             return redirect('cake-details',uuid=cake.uuid)
         
         data = {'form':form,'page':self.page}
 
         return render(request,self.template,context=data)
-    
+@method_decorator(allowed_roles(['Admin']),name='dispatch')    
 class CakeDeleteView(View):
 
     # hard delete
@@ -201,9 +224,164 @@ class CakeDeleteView(View):
 
         cake.save()
 
+        messages.success(request,'Cake Deleted Successfully')
+
         return redirect('home')
 
 
 
 
+@method_decorator(allowed_roles(['User']),name='dispatch')  
+class AddToWishList(View):
 
+    def get(self,request,*args,**kwargs):
+
+        uuid = kwargs.get('uuid')
+
+        cake = Cake.objects.get(uuid=uuid)
+
+        wishlist = WishList.objects.get(user=request.user)
+
+        wishlist.cakes.add(cake)
+
+        messages.success(request,'Cake Added....')
+
+        return redirect('home')
+
+
+@method_decorator(allowed_roles(['User']),name='dispatch')  
+class RemoveFromWishList(View):
+
+    def get(self,request,*args,**kwargs):
+
+        uuid = kwargs.get('uuid')
+
+        cake = Cake.objects.get(uuid=uuid)
+
+        wishlist = WishList.objects.get(user=request.user)
+
+        wishlist.cakes.remove(cake)
+
+        return redirect('home')
+    
+@method_decorator(allowed_roles(['User']),name='dispatch')  
+class WishlistView(View):
+
+    template = 'cake/wishlist.html'
+
+    page = 'Wishlist'
+
+    def get(self,request,*args,**kwargs):
+
+        wishlist_items = request.user.wishlist.cakes.all()
+
+        data = {'page':self.page,'wishlist_items':wishlist_items}
+
+        return render(request,self.template,context=data)    
+    
+
+@method_decorator(allowed_roles(['User']),name='dispatch')  
+class AddToCart(View):
+
+    def get(self,request,*args,**kwargs):
+
+        uuid = kwargs.get('uuid')
+
+        cake = Cake.objects.get(uuid=uuid)
+
+        cart = Cart.objects.get(user=request.user)
+
+        cart.cakes.add(cake)
+
+        messages.success(request,'Cake Added....')
+
+        return redirect('home')
+
+    
+
+@method_decorator(allowed_roles(['User']),name='dispatch')  
+class RemoveFromCart(View):
+
+    def get(self,request,*args,**kwargs):
+
+        uuid = kwargs.get('uuid')
+
+        cake = Cake.objects.get(uuid=uuid)
+
+        cart = Cart.objects.get(user=request.user)
+
+        cart.cakes.remove(cake)
+
+        return redirect('home')
+
+@method_decorator(allowed_roles(['User']),name='dispatch') 
+class CheckoutView(View):
+
+    template = 'cake/checkout.html'
+
+    page = 'Checkout'
+
+    def get(self,request,*args,**kwargs):
+
+        user = request.user
+
+        order_id = generate_order_id()
+
+        cakes = request.user.cart.cakes.all()
+
+        cakes_ids = cakes.values_list('id',flat=True)
+
+        total_price = request.user.cart.get_total
+
+        already_order = Order.objects.filter(user=user,cakes__in =cakes_ids,order_placed =False)
+
+        if already_order.exists():
+
+            order = already_order.first()
+
+        else :    
+
+            order = Order.objects.create(user=user,order_id=order_id,total_price=total_price)  
+
+            order.cakes.add(*cakes)
+
+        data = {'page':self.page,'order':order} 
+     
+        return render(request,self.template,context=data)
+    
+
+class PlacedOrderView(View):
+
+    def post(self,request,*args,**kwargs):
+
+          order_uuid = kwargs.get('uuid')
+
+          address_uuid = request.POST.get('address')
+
+          payment_method = request.POST.get('payment')
+
+          order = Order.objects.get(uuid=order_uuid)
+
+          address = DeliveryAddress.objects.get(uuid=address_uuid)   
+
+          order.delivery_address = address
+
+          order.payment_option = payment_method
+
+          order.save()
+
+          payment_exists = Payment.objects.filter(order=order)
+
+          if payment_exists.exists():
+              
+              payment = payment_exists.first()
+
+          else :
+
+              payment = Payment.objects.create(order=order,amount=order.total_price)
+
+          if payment_method == 'Online':
+
+              return redirect('razorpay',uuid=payment.uuid)   
+
+          return redirect('home')

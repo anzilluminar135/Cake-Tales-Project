@@ -4,17 +4,30 @@ from django.shortcuts import render,redirect
 
 from django.views import View
 
-from .forms import LoginForm,RegisterForm
+from .forms import LoginForm,RegisterForm,OTPForm,PasswordForm,ForgotPasswordForm
 
 from django.contrib.auth import authenticate,login,logout
 
-from cake_tales.utility import generate_password,send_email
+from cake_tales.utility import generate_password,send_email,generate_otp
 
 from django.contrib.auth.hashers import make_password
 
 from decouple import config
 
 import threading
+
+from cake.models import WishList,Cart
+
+from django.db import transaction
+
+from django.contrib import messages
+
+from .models import OTP,Profile
+
+from django.utils import timezone
+
+from django.contrib.auth.hashers import make_password
+
 
 
 class LoginView(View):
@@ -51,6 +64,8 @@ class LoginView(View):
             if user :
 
                 login(request,user)
+
+                messages.success(request,'Successfully Logined')
 
                 return redirect('home')  
 
@@ -96,21 +111,26 @@ class RegisterView(View):
 
         if form.is_valid():
 
-            user=form.save(commit=False)
+            with transaction.atomic():
 
-            email = form.cleaned_data.get('email')
+                user=form.save(commit=False)
 
-            user.username = email
+                email = form.cleaned_data.get('email')
 
-            user.role = 'User'
+                user.username = email
 
-            password = generate_password()
+                user.role = 'User'
 
-            print(password)
+                password = generate_password()
 
-            user.password = make_password(password)
 
-            user.save()
+                user.password = make_password(password)
+
+                user.save()
+
+                WishList.objects.create(user=user)
+
+                Cart.objects.create(user=user)
 
             subject = 'Cake Tales | Login Credentials'
 
@@ -132,5 +152,206 @@ class RegisterView(View):
 
         return render(request,self.template,context=data)
 
+class GenerateOTPView(View):
+
+    template = 'authentication/otp.html'
+
+    form_class = OTPForm
+
+    page = 'OTP'
+
+    def get(self,request,*args,**kwargs):
+
+        if request.user and request.user.is_authenticated :
+
+            user = request.user
+
+        else :
+
+            email = request.session.get('email')
+
+            user = Profile.objects.get(username=email)  
+
+        otp = generate_otp()
+
+        otp_obj,_=OTP.objects.get_or_create(user=user)
+
+        otp_obj.otp = otp
+
+        otp_obj.save()
+
+        subject = 'Cake Tales | Change Password'
+
+        recipient = user.email
+
+        template = 'emails/email-otp.html'
+
+        context = {'user':user,'otp':otp}
+
+        # send_email(subject,recipient,template,context)
+
+        thread = threading.Thread(target=send_email,args=(subject,recipient,template,context))
+
+        thread.start()
+
+        form = self.form_class()
+
+        remaining_time = 300
+
+        request.session['otp_time'] = timezone.now().timestamp()
 
 
+        data = {'form':form,'remaining_time':remaining_time,'page':self.page}
+
+        return render(request,self.template,context=data)
+    
+
+    def post(self,request,*args,**kwargs):
+
+        form = self.form_class(request.POST)
+
+        if form.is_valid():
+
+            if request.user and request.user.is_authenticated :
+
+                user = request.user
+
+            else :
+
+                email = request.session.get('email')
+
+                user = Profile.objects.get(username=email) 
+
+            user_otp = form.cleaned_data.get('otp')
+
+            db_otp = user.otp.otp 
+
+            otp_time = request.session['otp_time']
+
+            msg = None
+
+            if otp_time :
+
+                elapsed_time = timezone.now().timestamp() - otp_time
+
+                if elapsed_time > 300 :
+
+                    msg = 'OTP Expired'
+
+                elif user_otp == db_otp :
+
+                    user.otp.otp_verified = True
+
+                    user.otp.save()
+
+                    messages.success(request,'OTP Successfully Verified ')
+
+                    return redirect('set-password')   
+
+                else :
+
+                    msg = 'Invalid OTP' 
+
+        remaining_time = max(0,300-elapsed_time)           
+
+        data = {'form':form,'msg':msg,'remaining_time':remaining_time}
+
+        return render(request,self.template,context=data)
+
+class SetPasswordView(View):
+
+    template = 'authentication/set-password.html'
+
+    form_class = PasswordForm
+
+    page = 'Change Password'
+
+    def get(self,request,*args,**kwargs):
+
+        if request.user and request.user.is_authenticated :
+
+            user = request.user
+
+        else :
+
+            email = request.session.get('email')
+
+            user = Profile.objects.get(username=email)  
+
+        if user.otp.otp_verified:
+
+            form = self.form_class()
+
+            data = {'form':form,'page':'Change Password'}
+
+            return render(request,self.template,context=data)
+        
+        return redirect('generate-otp')
+    
+    def post(self,request,*args,**kwargs):
+
+        form = self.form_class(request.POST)
+
+        if form.is_valid():
+
+            if request.user and request.user.is_authenticated :
+
+                user = request.user
+
+            else :
+
+                email = request.session.get('email')
+
+                user = Profile.objects.get(username=email)  
+
+            password = form.cleaned_data.get('password')
+
+            user.password = make_password(password)
+
+            user.save()
+
+            user.otp.otp_verified = False
+
+            user.otp.save()
+
+            request.session.clear()
+
+            logout(request)
+
+            messages.success(request,'Password Updated Successfully')
+
+            return redirect('login')
+
+        
+class ForgotPassword(View):
+
+    template = 'authentication/forgot-password.html'
+
+    form_class = ForgotPasswordForm
+
+    page = "Forgot Password"
+
+    def get(self,request,*args,**kwargs):
+
+        form = self.form_class()
+
+        data = {'form':form,'page':self.page}
+
+        return render(request,self.template,context=data)
+    
+
+    def post(self,request,*args,**kwargs):
+
+        form = self.form_class(request.POST)
+
+        if form.is_valid():
+
+            email = form.cleaned_data.get('email')
+
+            request.session['email'] = email
+
+            return redirect('generate-otp')
+        
+        data = {'form':form}
+        
+        return render(request,self.template,context=data)

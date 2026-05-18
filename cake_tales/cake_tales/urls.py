@@ -27,6 +27,8 @@ urlpatterns = [
     path('',include('cake.urls')),
     
     path('',include('authentication.urls')),
+
+    path('',include('payment.urls')),
 ]
 
 

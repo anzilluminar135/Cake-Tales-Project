@@ -2,6 +2,8 @@ from django.db import models
 
 import uuid
 
+from django.db.models import Sum
+
 # Create your models here.
 
 class BaseClass(models.Model):
@@ -168,3 +170,105 @@ class Cake(BaseClass):
     def __str__(self):
 
         return self.name    
+
+
+
+class WishList(BaseClass):
+
+    user = models.OneToOneField('authentication.Profile',on_delete=models.CASCADE)
+
+    cakes = models.ManyToManyField('Cake',blank=True)
+
+    class Meta :
+
+        verbose_name = 'Wishlists'
+
+        verbose_name_plural = 'Wishlists'
+
+    def __str__(self):
+
+        return f'{self.user.username} Wishlist'
+    
+class Cart(BaseClass):
+
+    user = models.OneToOneField('authentication.Profile',on_delete=models.CASCADE)
+
+    cakes = models.ManyToManyField('Cake',blank=True)
+
+    @property
+    def get_total(self):
+
+        total = self.cakes.aggregate(total=Sum('price')).get('total')
+
+        return total if total else 0
+
+    class Meta :
+
+        verbose_name = 'Carts'
+
+        verbose_name_plural = 'Carts'
+
+    def __str__(self):
+
+        return f'{self.user.username} Cart'
+    
+
+class PaymentOptionChoices(models.TextChoices):
+
+    COD = 'COD','COD'
+
+    ONLINE = 'Online','Online'
+
+
+class DeliveryAddress(BaseClass):
+
+    user = models.ForeignKey('authentication.Profile',on_delete=models.CASCADE)
+
+    house_num_or_building_name = models.CharField(max_length=20)
+
+    landmark = models.CharField(max_length=20) 
+
+    place = models.CharField(max_length=20) 
+
+    pincode = models.CharField(max_length=6)    
+
+    class Meta :
+
+        verbose_name = 'Delivery Addresses'
+
+        verbose_name_plural = 'Delivery Addresses'
+
+    def __str__(self):
+
+        return f'{self.user.username} Addresses'
+
+class Order(BaseClass):
+
+    user = models.ForeignKey('authentication.Profile',on_delete=models.CASCADE)
+
+    order_id = models.CharField(max_length=10)
+
+    cakes = models.ManyToManyField('Cake')
+
+    total_price = models.FloatField()
+
+    payment_option = models.CharField(max_length=10,choices=PaymentOptionChoices.choices,null=True,blank=True)
+
+    delivery_address = models.ForeignKey('DeliveryAddress',on_delete=models.SET_NULL,null=True,blank=True)
+
+    order_placed = models.BooleanField(default=False)
+
+
+    class Meta :
+
+        verbose_name = 'Orders'
+
+        verbose_name_plural = 'Orders'
+
+    def __str__(self):
+
+        return f'{self.user.username}-{self.order_id}'
+
+
+
+
