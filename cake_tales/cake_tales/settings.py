@@ -29,7 +29,7 @@ SECRET_KEY = config('SECRET_KEY')
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [config('HOST_ADDRESS')]
 
 
 # Application definition
@@ -90,7 +90,7 @@ if config('ENVIRONMENT') == 'production' :
     }
 
 else :
-    
+
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.mysql',
